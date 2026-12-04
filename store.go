@@ -58,7 +58,7 @@ func parseDocument(data []byte) (*yaml.Node, error) {
 	var document, extra yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&document); err != nil || len(document.Content) != 1 ||
-		document.Content[0].Kind != yaml.MappingNode || decoder.Decode(&extra) != io.EOF {
+		document.Content[0].Kind != yaml.MappingNode || !errors.Is(decoder.Decode(&extra), io.EOF) {
 		return nil, errors.New("expected a single SOPS mapping document")
 	}
 	mapping := document.Content[0]
@@ -227,11 +227,13 @@ func (s *secretStore) encrypt(ctx context.Context, target targetInput, format st
 		if err != nil {
 			return nil, errors.New("cannot encode secret")
 		}
+		// #nosec G204 -- The executable is resolved at startup, the file is private, and key components are validated.
 		cmd = exec.CommandContext(ctx, s.sops, "set", "--value-stdin", path, index.String())
 		cmd.Stdin = bytes.NewReader(data)
 		if err := cmd.Run(); err != nil {
 			return nil, errors.New("SOPS could not update the file")
 		}
+		// #nosec G304 -- The path is constructed inside the private temporary directory.
 		return os.ReadFile(path)
 	}
 
@@ -243,6 +245,7 @@ func (s *secretStore) encrypt(ctx context.Context, target targetInput, format st
 	if err != nil {
 		return nil, errors.New("cannot encode secret")
 	}
+	// #nosec G204 -- The executable is resolved at startup and the validated file is passed as a single option value.
 	cmd = exec.CommandContext(ctx, s.sops, "encrypt", "--input-type", "json", "--output-type", format,
 		"--filename-override", filepath.Join(s.root.Name(), target.File))
 	cmd.Dir = filepath.Join(s.root.Name(), filepath.Dir(target.File))

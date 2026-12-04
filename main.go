@@ -1,3 +1,4 @@
+// Command sops-mcp serves file-scoped SOPS tools over MCP.
 package main
 
 import (
@@ -59,6 +60,7 @@ func run() error {
 	if rootPath == "" || !filepath.IsAbs(identity) {
 		return errors.New("set SOPS_MCP_ROOT and an absolute SOPS_AGE_KEY_FILE")
 	}
+	// #nosec G703 -- The operator configures the absolute identity path at startup.
 	if info, err := os.Stat(identity); err != nil || !info.Mode().IsRegular() {
 		return errors.New("SOPS_AGE_KEY_FILE must name an accessible regular file")
 	}

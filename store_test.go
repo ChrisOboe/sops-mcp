@@ -40,9 +40,11 @@ func TestMCPWithSOPS(t *testing.T) {
 	}
 	dir := t.TempDir()
 	identity := filepath.Join(dir, "identity.txt")
+	// #nosec G204 -- The executable is resolved from the test PATH and the identity lives under t.TempDir.
 	if out, err := exec.CommandContext(t.Context(), keygen, "-o", identity).CombinedOutput(); err != nil {
 		t.Fatalf("age-keygen: %v: %s", err, out)
 	}
+	// #nosec G204 -- The executable is resolved from the test PATH and the identity lives under t.TempDir.
 	out, err := exec.CommandContext(t.Context(), keygen, "-y", identity).Output()
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +112,7 @@ func TestMCPWithSOPS(t *testing.T) {
 		t.Fatal("encrypted file contains plaintext or an excluded key")
 	}
 
+	// #nosec G204 -- The test decrypts its own fixture under t.TempDir with the executable from the test PATH.
 	decrypt := exec.CommandContext(t.Context(), sops, "decrypt", "--output-type", "json", filepath.Join(dir, file))
 	data, err := decrypt.Output()
 	if err != nil {
