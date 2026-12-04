@@ -1,0 +1,8 @@
+version: "2"
+
+run:
+  modules-download-mode: vendor
+
+formatters:
+  enable:
+    - gofmt
