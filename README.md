@@ -19,11 +19,10 @@ go build -mod=vendor -o sops-mcp .
 
 ## Configure
 
-Set these variables in the MCP client's server configuration:
+Set this variable in the MCP client's server configuration:
 
 | Variable | Purpose |
 | --- | --- |
-| `SOPS_MCP_ROOT` | Filesystem directory containing the allowed target files. Use the repository checkout for a single project, or a trusted parent directory for multiple repositories. |
 | `SOPS_AGE_KEY_FILE` | Absolute path to an age identity file used by SOPS for updates. Keep the identity outside version control. |
 
 Example configuration for clients that support `mcpServers`:
@@ -34,7 +33,6 @@ Example configuration for clients that support `mcpServers`:
     "sops": {
       "command": "/absolute/path/to/sops-mcp/result/bin/sops-mcp",
       "env": {
-        "SOPS_MCP_ROOT": "/home/alex/projects",
         "SOPS_AGE_KEY_FILE": "/home/alex/.config/sops/age/keys.txt"
       }
     }
@@ -54,7 +52,7 @@ An existing file keeps its SOPS metadata and recipients. If SOPS has multiple co
 
 ## Tools
 
-Every call requires a `file` relative to `SOPS_MCP_ROOT`, including for listing. The server operates on that file. It does not discover files or scan repositories. Supported formats are YAML (`.yaml`, `.yml`) and JSON (`.json`) with a top-level mapping. SOPS metadata is reserved.
+Every call requires a `file`, including for listing. Use an absolute path or a path relative to the MCP server process's working directory. Absolute paths are useful when the client launches the server from an unexpected directory or works with multiple repositories. The server operates on the specified file without scanning directories. Supported formats are YAML (`.yaml`, `.yml`) and JSON (`.json`) with a top-level mapping. Targets must be regular files. SOPS metadata is reserved.
 
 ### `write_secret`
 
@@ -62,7 +60,7 @@ Encrypt a supplied nonempty string and store it at a nested key path. Set `overw
 
 ```json
 {
-  "file": "billing/deploy/secrets.yaml",
+  "file": "/home/alex/projects/billing/deploy/secrets.yaml",
   "key": ["payments", "api_token"],
   "value": "example-input"
 }
@@ -74,7 +72,7 @@ Generate a string from 32 bytes of cryptographic randomness, encoded as unpadded
 
 ```json
 {
-  "file": "billing/deploy/secrets.yaml",
+  "file": "/home/alex/projects/billing/deploy/secrets.yaml",
   "key": ["payments", "webhook_secret"]
 }
 ```
@@ -85,7 +83,7 @@ Return paths to encrypted values in nested mappings. The server inspects the enc
 
 ```json
 {
-  "file": "billing/deploy/secrets.yaml"
+  "file": "/home/alex/projects/billing/deploy/secrets.yaml"
 }
 ```
 
@@ -102,13 +100,12 @@ Example structured result:
 
 ## Security and operating limits
 
-- Treat the MCP client, root directory, SOPS configuration, and age identity as trusted. A caller with access to this server can list names and request writes anywhere inside the configured root. Configure a separate root per trust boundary.
+- Treat the MCP client, SOPS configuration, and age identity as trusted. The operating system permissions of the server process determine which files a caller can target. Run under a restricted account or in an isolated environment if you need to limit filesystem access.
 - The MCP client receives whatever you send to `write_secret` and may retain it. Use `generate_secret` when the caller does not need to know the value. Both write tools return only the target.
 - SOPS receives new values over stdin. On updates, SOPS decrypts existing values internally and checks the file MAC. Temporary files managed by the server contain existing file data or encrypted output. Errors do not relay SOPS stderr.
 - The server verifies that SOPS encrypted the target value before publishing a new version. If a SOPS rule excludes the new key from encryption, the call fails.
 - File and mapping names are visible. Listing inspects the SOPS envelope without verifying the MAC. Use SOPS directly when authenticity verification or decryption is required.
 - The server serializes writes within one process and atomically publishes the result. Avoid running multiple writers against the same checkout. A concurrent external edit can race with the final replacement.
-- File paths are confined to the configured root. Keep the root and its parent directories under your control. This is a local server for trusted worktrees, not a sandbox for hostile filesystems.
 
 ## Development
 
