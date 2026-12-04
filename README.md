@@ -2,6 +2,8 @@
 
 A local Model Context Protocol (MCP) server for writing, generating, and listing secrets in explicitly selected SOPS files. It communicates over stdio and exposes no secret-reading tool.
 
+See [Architecture](ARCHITECTURE.md) for internals and contributor instructions.
+
 ## Install
 
 Build with Nix flakes:
@@ -11,11 +13,9 @@ nix build
 ./result/bin/sops-mcp
 ```
 
-The Nix package version uses the flake source date and short Git revision
-(`yyyy.mm.dd-shortcommitid`). Nix adds `-dirty` when it detects uncommitted
-changes in the Git source. Sources without Git revision metadata use
-`unknown` in place of the revision. To inspect the version, run
-`nix eval --raw .#default.version`.
+To inspect the Nix package version, run `nix eval --raw .#default.version`.
+Versions use `yyyy.mm.dd-shortcommitid` with a `-dirty` suffix for uncommitted
+changes. A source without a Git revision uses `unknown` as the revision.
 
 The Nix package includes SOPS on the server's runtime path. To build without Nix, use Go 1.25 or newer and install SOPS 3.12.1 or newer on your PATH:
 
@@ -54,7 +54,7 @@ creation_rules:
     age: age1replace_with_your_public_recipient
 ```
 
-An existing file keeps its SOPS metadata and recipients. If SOPS has multiple configured decryption methods, it applies its normal decryption behavior.
+Updates keep the existing file's recipients. The server needs access to a key that can decrypt the file.
 
 ## Tools
 
@@ -85,7 +85,7 @@ Generate a string from 32 bytes of cryptographic randomness, encoded as unpadded
 
 ### `list_secrets`
 
-Return paths to encrypted values in nested mappings. The server inspects the encrypted document and makes no decryption call. Plaintext fields, sequence contents, and SOPS metadata are omitted.
+Return paths to encrypted values in nested mappings without decrypting them. Plaintext fields, sequence contents, and SOPS metadata are omitted.
 
 ```json
 {
@@ -106,34 +106,8 @@ Example structured result:
 
 ## Security and operating limits
 
-- Treat the MCP client, SOPS configuration, and age identity as trusted. The operating system permissions of the server process determine which files a caller can target. Run under a restricted account or in an isolated environment if you need to limit filesystem access.
-- The MCP client receives whatever you send to `write_secret` and may retain it. Use `generate_secret` when the caller does not need to know the value. Both write tools return only the target.
-- SOPS receives new values over stdin. On updates, SOPS decrypts existing values internally and checks the file MAC. Temporary files managed by the server contain existing file data or encrypted output. Errors do not relay SOPS stderr.
-- The server verifies that SOPS encrypted the target value before publishing a new version. If a SOPS rule excludes the new key from encryption, the call fails.
-- File and mapping names are visible. Listing inspects the SOPS envelope without verifying the MAC. Use SOPS directly when authenticity verification or decryption is required.
-- The server serializes writes within one process and atomically publishes the result. Avoid running multiple writers against the same checkout. A concurrent external edit can race with the final replacement.
-
-## Development
-
-```sh
-nix develop
-go test ./...
-golangci-lint run
-nix flake check
-```
-
-The lint configuration keeps golangci-lint's standard checks and adds
-`gosec` for security, `errorlint` and `nilerr` for error handling, `noctx`
-for request lifetimes, and `gocritic`, `revive`, `unconvert`, and `misspell`
-for Go conventions and readability. Both `golangci-lint run` and the Nix
-lint check use `.golangci.yml`. Security exceptions are limited to specific
-lines and document why the flagged inputs are safe.
-
-The integration test requires SOPS and `age-keygen`. Both are available in the Nix development environment and package checks. The test uses an ephemeral identity and checks MCP tool calls, update behavior, generated values, encrypted storage, and list results without the identity.
-
-Go dependencies are committed in `vendor/`. After updating `go.mod`, refresh the module and vendor metadata:
-
-```sh
-GOFLAGS= go mod tidy
-GOFLAGS= go mod vendor
-```
+- Connect only trusted MCP clients and use trusted SOPS configurations. A caller can target any supported file within the server process's operating system permissions. Use a restricted account or an isolated environment if you need to limit that access.
+- The MCP client can see and may log values sent to `write_secret`. Use `generate_secret` when the client does not need the value. Both write tools return only the target.
+- A write fails if the SOPS rules leave the target key unencrypted. Check your `.sops.yaml` creation rules or the existing file's encryption settings.
+- File names and key paths are visible. A list result does not authenticate the file. Use SOPS directly when you need to verify integrity or decrypt a value.
+- Avoid running multiple writers against the same checkout. An external edit can race with the server's final replacement.
