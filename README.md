@@ -11,6 +11,12 @@ nix build
 ./result/bin/sops-mcp
 ```
 
+The Nix package version uses the flake source date and short Git revision
+(`yyyy.mm.dd-shortcommitid`). Nix adds `-dirty` when it detects uncommitted
+changes in the Git source. Sources without Git revision metadata use
+`unknown` in place of the revision. To inspect the version, run
+`nix eval --raw .#default.version`.
+
 The Nix package includes SOPS on the server's runtime path. To build without Nix, use Go 1.25 or newer and install SOPS 3.12.1 or newer on your PATH:
 
 ```sh

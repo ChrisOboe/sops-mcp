@@ -6,6 +6,14 @@
   outputs =
     { self, nixpkgs }:
     let
+      sourceDate = self.lastModifiedDate or "19700101";
+      date = builtins.concatStringsSep "." [
+        (builtins.substring 0 4 sourceDate)
+        (builtins.substring 4 2 sourceDate)
+        (builtins.substring 6 2 sourceDate)
+      ];
+      revision = self.dirtyShortRev or self.shortRev or "unknown";
+      version = "${date}-${revision}";
       systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
       pkgsFor = system: nixpkgs.legacyPackages.${system};
@@ -19,7 +27,7 @@
         {
           default = pkgs.buildGoModule {
             pname = "sops-mcp";
-            version = "0.1.0";
+            inherit version;
             src = self;
             vendorHash = null;
             nativeBuildInputs = [ pkgs.makeWrapper ];
