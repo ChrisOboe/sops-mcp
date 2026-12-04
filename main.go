@@ -70,7 +70,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("open root directory: %w", err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	sops, err := exec.LookPath("sops")
 	if err != nil {
 		return errors.New("sops executable not found")

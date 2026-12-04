@@ -214,7 +214,7 @@ func (s *secretStore) encrypt(ctx context.Context, target targetInput, format st
 		if err != nil {
 			return nil, errors.New("cannot create working directory")
 		}
-		defer os.RemoveAll(dir)
+		defer func() { _ = os.RemoveAll(dir) }()
 		path := filepath.Join(dir, "encrypted."+format)
 		if err := os.WriteFile(path, old, 0600); err != nil {
 			return nil, errors.New("cannot stage encrypted file")
@@ -262,7 +262,7 @@ func (s *secretStore) publish(path string, old, output []byte, exists bool) erro
 	if err != nil {
 		return errors.New("cannot stage output in the target directory")
 	}
-	defer s.root.Remove(stage)
+	defer func() { _ = s.root.Remove(stage) }()
 	_, writeErr := file.Write(output)
 	closeErr := file.Close()
 	if writeErr != nil || closeErr != nil {
