@@ -71,8 +71,9 @@ func TestMCPWithSOPS(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = session.Close() })
 	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 3 {
-		t.Fatalf("expected exactly three MCP tools: %v, %v", tools, err)
+	if err != nil || len(tools.Tools) != 2 ||
+		tools.Tools[0].Name != "generate_secret" || tools.Tools[1].Name != "list_secrets" {
+		t.Fatalf("expected only generate_secret and list_secrets: %v, %v", tools, err)
 	}
 
 	call := func(name string, args map[string]any, wantError bool) []byte {
@@ -88,24 +89,18 @@ func TestMCPWithSOPS(t *testing.T) {
 		return out
 	}
 	const file = "secrets.yaml"
-	const supplied = "input-value-should-not-leak"
 	key := []string{"service", "token"}
-	first := call("write_secret", map[string]any{"file": file, "key": key, "value": supplied}, false)
-	if bytes.Contains(first, []byte(supplied)) {
-		t.Fatal("write response contains the supplied secret")
-	}
-	call("write_secret", map[string]any{"file": file, "key": key, "value": "duplicate"}, true)
-	call("write_secret", map[string]any{"file": file, "key": key, "value": supplied, "overwrite": true}, false)
-	call("write_secret", map[string]any{"file": file, "key": []string{"ignored_clear"}, "value": "rejected"}, true)
-	call("generate_secret", map[string]any{"file": file, "key": []string{"random"}}, false)
-	call("generate_secret", map[string]any{"file": file, "key": []string{"random"}}, true)
+	first := call("generate_secret", map[string]any{"file": file, "key": key}, false)
+	call("generate_secret", map[string]any{"file": file, "key": key}, true)
+	call("generate_secret", map[string]any{"file": file, "key": []string{"ignored_clear"}}, true)
+	second := call("generate_secret", map[string]any{"file": file, "key": []string{"random"}}, false)
 	call("list_secrets", map[string]any{"file": "missing.yaml"}, true)
 	contents, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(contents, []byte(supplied)) || bytes.Contains(contents, []byte("ignored_clear")) {
-		t.Fatal("encrypted file contains plaintext or an excluded key")
+	if bytes.Contains(contents, []byte("ignored_clear")) {
+		t.Fatal("encrypted file contains an excluded key")
 	}
 
 	// #nosec G204 -- The test decrypts its own fixture under t.TempDir with the executable from the test PATH.
@@ -118,17 +113,21 @@ func TestMCPWithSOPS(t *testing.T) {
 		Service map[string]string
 		Random  string
 	}
-	if err := json.Unmarshal(data, &plain); err != nil || plain.Service["token"] != supplied {
-		t.Fatal("supplied value did not round-trip")
-	}
-	decoded, err := base64.RawURLEncoding.DecodeString(plain.Random)
-	if err != nil || len(decoded) != 32 {
-		t.Fatal("generated value is not a base64url-encoded 32-byte string")
+	if err := json.Unmarshal(data, &plain); err != nil {
+		t.Fatal(err)
 	}
 	t.Setenv("SOPS_AGE_KEY_FILE", filepath.Join(dir, "missing-key"))
 	listed := call("list_secrets", map[string]any{"file": filepath.Join(dir, file)}, false)
-	if bytes.Contains(listed, []byte(supplied)) || bytes.Contains(listed, []byte(plain.Random)) {
-		t.Fatal("list response contains a secret value")
+	for _, value := range []string{plain.Service["token"], plain.Random} {
+		decoded, err := base64.RawURLEncoding.DecodeString(value)
+		if err != nil || len(decoded) != 32 {
+			t.Fatal("generated value is not a base64url-encoded 32-byte string")
+		}
+		for _, data := range [][]byte{first, second, listed, contents} {
+			if bytes.Contains(data, []byte(value)) {
+				t.Fatal("generated secret appears in an MCP response or in the encrypted file")
+			}
+		}
 	}
 	var result struct {
 		StructuredContent listOutput

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -172,7 +173,7 @@ func targetValue(mapping *yaml.Node, path []string) (*yaml.Node, error) {
 	return mapping, nil
 }
 
-func (s *secretStore) write(ctx context.Context, target targetInput, value string, overwrite bool) error {
+func (s *secretStore) generate(ctx context.Context, target targetInput) error {
 	format, err := fileFormat(target.File)
 	if err != nil {
 		return err
@@ -185,10 +186,6 @@ func (s *secretStore) write(ctx context.Context, target targetInput, value strin
 			return errors.New("secret key components contain unsupported characters")
 		}
 	}
-	if value == "" {
-		return errors.New("secret value must not be empty")
-	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	directory, name, err := openFileDirectory(target.File)
@@ -210,11 +207,14 @@ func (s *secretStore) write(ctx context.Context, target targetInput, value strin
 		if err != nil {
 			return err
 		}
-		if current != nil && (!overwrite || !isEncrypted(current) || !strings.HasSuffix(current.Value, ",type:str]")) {
-			return errors.New("key already exists or is not a replaceable encrypted string")
+		if current != nil {
+			return errors.New("key already exists")
 		}
 	}
 
+	var entropy [32]byte
+	rand.Read(entropy[:])
+	value := base64.RawURLEncoding.EncodeToString(entropy[:])
 	target.File = filepath.Join(directory.Name(), name)
 	output, err := s.encrypt(ctx, target, format, old, value, exists)
 	if err != nil {
