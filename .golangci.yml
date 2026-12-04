@@ -3,6 +3,18 @@ version: "2"
 run:
   modules-download-mode: vendor
 
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - nilerr
+    - noctx
+    - revive
+    - unconvert
+
 formatters:
   enable:
     - gofmt

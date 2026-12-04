@@ -119,6 +119,13 @@ golangci-lint run
 nix flake check
 ```
 
+The lint configuration keeps golangci-lint's standard checks and adds
+`gosec` for security, `errorlint` and `nilerr` for error handling, `noctx`
+for request lifetimes, and `gocritic`, `revive`, `unconvert`, and `misspell`
+for Go conventions and readability. Both `golangci-lint run` and the Nix
+lint check use `.golangci.yml`. Security exceptions are limited to specific
+lines and document why the flagged inputs are safe.
+
 The integration test requires SOPS and `age-keygen`. Both are available in the Nix development environment and package checks. The test uses an ephemeral identity and checks MCP tool calls, update behavior, generated values, encrypted storage, and list results without the identity.
 
 Go dependencies are committed in `vendor/`. After updating `go.mod`, refresh the module and vendor metadata:
