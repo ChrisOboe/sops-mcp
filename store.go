@@ -24,14 +24,13 @@ import (
 var keyPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 
 type secretStore struct {
-	root *os.Root
 	sops string
 	mu   sync.Mutex
 }
 
 func fileFormat(path string) (string, error) {
-	if !fs.ValidPath(path) || path == "." || strings.ContainsAny(path, "\\\x00") {
-		return "", errors.New("file must be a clean path relative to the configured root")
+	if path == "" || strings.ContainsRune(path, 0) {
+		return "", errors.New("file must be a nonempty filesystem path")
 	}
 	switch filepath.Ext(path) {
 	case ".yaml", ".yml":
@@ -43,15 +42,30 @@ func fileFormat(path string) (string, error) {
 	}
 }
 
-func (s *secretStore) read(path string) ([]byte, error) {
-	info, err := s.root.Lstat(path)
+func openFileDirectory(path string) (*os.Root, string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, "", errors.New("cannot resolve the requested file path")
+	}
+	// The MCP caller selects the directory. Use a directory handle for the
+	// subsequent read and atomic publish operations.
+	// #nosec G703 -- Access to caller-selected paths is the tool's interface.
+	directory, err := os.OpenRoot(filepath.Dir(absolute))
+	if err != nil {
+		return nil, "", errors.New("cannot open the requested file directory")
+	}
+	return directory, filepath.Base(absolute), nil
+}
+
+func readEncryptedFile(directory *os.Root, path string) ([]byte, error) {
+	info, err := directory.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("file must be a regular file")
 	}
-	return s.root.ReadFile(path)
+	return directory.ReadFile(path)
 }
 
 func parseDocument(data []byte) (*yaml.Node, error) {
@@ -123,11 +137,16 @@ func encryptedKeys(mapping *yaml.Node, prefix []string, result *[][]string) {
 	}
 }
 
-func (s *secretStore) list(path string) ([][]string, error) {
+func listSecrets(path string) ([][]string, error) {
 	if _, err := fileFormat(path); err != nil {
 		return nil, err
 	}
-	data, err := s.read(path)
+	directory, name, err := openFileDirectory(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = directory.Close() }()
+	data, err := readEncryptedFile(directory, name)
 	if err != nil {
 		return nil, errors.New("cannot read the requested file")
 	}
@@ -172,7 +191,12 @@ func (s *secretStore) write(ctx context.Context, target targetInput, value strin
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	old, err := s.read(target.File)
+	directory, name, err := openFileDirectory(target.File)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = directory.Close() }()
+	old, err := readEncryptedFile(directory, name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return errors.New("cannot read the requested file")
 	}
@@ -191,6 +215,7 @@ func (s *secretStore) write(ctx context.Context, target targetInput, value strin
 		}
 	}
 
+	target.File = filepath.Join(directory.Name(), name)
 	output, err := s.encrypt(ctx, target, format, old, value, exists)
 	if err != nil {
 		return err
@@ -204,7 +229,7 @@ func (s *secretStore) write(ctx context.Context, target targetInput, value strin
 		node.Value == value {
 		return errors.New("SOPS did not encrypt the requested key; check your creation rules")
 	}
-	return s.publish(target.File, old, output, exists)
+	return publish(directory, name, old, output, exists)
 }
 
 func (s *secretStore) encrypt(ctx context.Context, target targetInput, format string, old []byte, value string, exists bool) ([]byte, error) {
@@ -247,8 +272,8 @@ func (s *secretStore) encrypt(ctx context.Context, target targetInput, format st
 	}
 	// #nosec G204 -- The executable is resolved at startup and the validated file is passed as a single option value.
 	cmd = exec.CommandContext(ctx, s.sops, "encrypt", "--input-type", "json", "--output-type", format,
-		"--filename-override", filepath.Join(s.root.Name(), target.File))
-	cmd.Dir = filepath.Join(s.root.Name(), filepath.Dir(target.File))
+		"--filename-override", target.File)
+	cmd.Dir = filepath.Dir(target.File)
 	cmd.Stdin = bytes.NewReader(data)
 	output, err := cmd.Output()
 	if err != nil {
@@ -257,31 +282,31 @@ func (s *secretStore) encrypt(ctx context.Context, target targetInput, format st
 	return output, nil
 }
 
-func (s *secretStore) publish(path string, old, output []byte, exists bool) error {
+func publish(directory *os.Root, path string, old, output []byte, exists bool) error {
 	var nonce [16]byte
 	rand.Read(nonce[:])
-	stage := filepath.Join(filepath.Dir(path), ".sops-mcp-"+hex.EncodeToString(nonce[:]))
-	file, err := s.root.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	stage := ".sops-mcp-" + hex.EncodeToString(nonce[:])
+	file, err := directory.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return errors.New("cannot stage output in the target directory")
 	}
-	defer func() { _ = s.root.Remove(stage) }()
+	defer func() { _ = directory.Remove(stage) }()
 	_, writeErr := file.Write(output)
 	closeErr := file.Close()
 	if writeErr != nil || closeErr != nil {
 		return errors.New("cannot write encrypted output")
 	}
 	if !exists {
-		if err := s.root.Link(stage, path); err != nil {
+		if err := directory.Link(stage, path); err != nil {
 			return errors.New("cannot publish new file")
 		}
 		return nil
 	}
-	current, err := s.read(path)
+	current, err := readEncryptedFile(directory, path)
 	if err != nil || !bytes.Equal(current, old) {
 		return errors.New("file changed while processing")
 	}
-	if err := s.root.Rename(stage, path); err != nil {
+	if err := directory.Rename(stage, path); err != nil {
 		return errors.New("cannot replace encrypted file")
 	}
 	return nil

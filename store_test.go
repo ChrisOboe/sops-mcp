@@ -17,12 +17,12 @@ import (
 )
 
 func TestFileFormat(t *testing.T) {
-	for _, path := range []string{"", ".", "../other.yaml", "/root/secrets.yaml", "a//b.yaml", "a/../b.yaml", "other.txt"} {
+	for _, path := range []string{"", ".", "file\x00.yaml", "other.txt"} {
 		if _, err := fileFormat(path); err == nil {
 			t.Errorf("fileFormat(%q) accepted an invalid file path", path)
 		}
 	}
-	for path, want := range map[string]string{"repo/nested/secret.yml": "yaml", "secret.json": "json"} {
+	for path, want := range map[string]string{"repo/nested/secret.yml": "yaml", "secret.json": "json", "/outside/secrets.yaml": "yaml", "../outside/secrets.json": "json"} {
 		if got, err := fileFormat(path); err != nil || got != want {
 			t.Errorf("fileFormat(%q) = %q, %v; want %q", path, got, err, want)
 		}
@@ -56,12 +56,8 @@ func TestMCPWithSOPS(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".sops.yaml"), []byte(policy), 0600); err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = root.Close() })
-	server := newServer(&secretStore{root: root, sops: sops})
+	t.Chdir(dir)
+	server := newServer(&secretStore{sops: sops})
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(t.Context(), serverTransport, nil)
 	if err != nil {
@@ -104,7 +100,7 @@ func TestMCPWithSOPS(t *testing.T) {
 	call("generate_secret", map[string]any{"file": file, "key": []string{"random"}}, false)
 	call("generate_secret", map[string]any{"file": file, "key": []string{"random"}}, true)
 	call("list_secrets", map[string]any{"file": "missing.yaml"}, true)
-	contents, err := root.ReadFile(file)
+	contents, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +126,7 @@ func TestMCPWithSOPS(t *testing.T) {
 		t.Fatal("generated value is not a base64url-encoded 32-byte string")
 	}
 	t.Setenv("SOPS_AGE_KEY_FILE", filepath.Join(dir, "missing-key"))
-	listed := call("list_secrets", map[string]any{"file": file}, false)
+	listed := call("list_secrets", map[string]any{"file": filepath.Join(dir, file)}, false)
 	if bytes.Contains(listed, []byte(supplied)) || bytes.Contains(listed, []byte(plain.Random)) {
 		t.Fatal("list response contains a secret value")
 	}
@@ -143,9 +139,15 @@ func TestMCPWithSOPS(t *testing.T) {
 	if want := [][]string{key, {"random"}}; !reflect.DeepEqual(result.StructuredContent.Keys, want) {
 		t.Fatalf("listed keys = %v; want %v", result.StructuredContent.Keys, want)
 	}
-	call("generate_secret", map[string]any{"file": "secrets.json", "key": []string{"token"}}, false)
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, ".sops.yaml"), []byte(policy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(outside, "secrets.json")
+	call("generate_secret", map[string]any{"file": outsideFile, "key": []string{"token"}}, false)
+	call("list_secrets", map[string]any{"file": outsideFile}, false)
 	call("generate_secret", map[string]any{"file": "unknown.json", "key": []string{"token"}}, true)
-	if _, err := root.Stat("unknown.json"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat("unknown.json"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal("encryption failure left a target file")
 	}
 }
