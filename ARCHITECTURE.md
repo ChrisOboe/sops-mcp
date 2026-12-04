@@ -6,10 +6,9 @@ examples, and operating limits.
 ## Server and file handling
 
 [main.go](main.go) validates the configured age identity path, resolves the SOPS
-executable, and registers the three tools with the Go MCP SDK over stdio.
-`write_secret` and `generate_secret` share the write path. The generator uses
-Go's `crypto/rand` to produce 32 bytes and encodes them as unpadded base64url.
-Its response returns the supplied file and key path.
+executable, and registers `generate_secret` and `list_secrets` with the Go
+MCP SDK over stdio. Generation requests carry a file and key path. The
+response echoes those fields. Neither tool accepts or returns secret values.
 
 [store.go](store.go) resolves the caller's file path and opens its parent as an
 `os.Root` so file operations use the same directory handle. Each request
@@ -19,9 +18,9 @@ permissions determine which directories it can open.
 ## Write lifecycle
 
 1. Validate the file format and key path. For an existing file, inspect its SOPS
-   envelope, reject attempts to replace mappings, and require explicit overwrite
-   for an existing encrypted string.
-2. For a new file, marshal the requested mapping and send it over stdin to
+   envelope and reject any existing target key.
+2. Generate 32 bytes with Go's `crypto/rand` and encode them as unpadded
+   base64url. For a new file, marshal the requested mapping and send it over stdin to
    `sops encrypt`. Run SOPS from the destination directory and provide the
    destination file name so SOPS can select the applicable creation rule.
 3. For an existing file, copy its contents to a private temporary directory and
@@ -64,8 +63,9 @@ nix flake check
 
 [store_test.go](store_test.go) checks the file format rules and runs an MCP
 integration test with SOPS, `age-keygen`, and an ephemeral identity. The test
-covers writes, updates, generated values, encrypted storage, absolute and
-relative file paths, and listing without the identity. The Flake's package
+verifies the two-tool interface, generation and duplicate rejection, encrypted
+storage, absolute and relative file paths, and listing without the identity. It
+also checks that generated plaintext is absent from tool responses. The Flake's package
 check provides both executables.
 
 [.golangci.yml](.golangci.yml) supplies the same lint rules for local runs and
